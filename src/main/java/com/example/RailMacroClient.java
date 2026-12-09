@@ -2,6 +2,7 @@ package com.railmacro;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.block.AbstractRailBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
@@ -45,6 +46,14 @@ public class RailMacroClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+
+        // Enquanto a macro roda, o isqueiro nunca é usado em bloco (não deixa fogo no chão)
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (step != Step.IDLE && player.getStackInHand(hand).isOf(Items.FLINT_AND_STEEL)) {
+                return ActionResult.FAIL;
+            }
+            return ActionResult.PASS;
+        });
     }
 
     private void tick(MinecraftClient mc) {
@@ -102,7 +111,6 @@ public class RailMacroClient implements ClientModInitializer {
                 if (cart == null) cart = findCart(mc);
 
                 if (cart != null) {
-                    // Mesmo par de cliques que o jogo manda ao clicar com o botão direito num carrinho
                     EntityHitResult hitResult = new EntityHitResult(cart, cart.getBoundingBox().getCenter());
                     ActionResult r = mc.interactionManager.interactEntityAtLocation(player, cart, hitResult, Hand.MAIN_HAND);
                     if (!r.isAccepted()) {
