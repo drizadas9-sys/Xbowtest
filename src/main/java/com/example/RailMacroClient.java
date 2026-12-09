@@ -26,9 +26,10 @@ import java.util.List;
 
 public class RailMacroClient implements ClientModInitializer {
 
-    // Atrasos em ticks (20 ticks = 1 segundo).
-    private static final int LIGHTER_DELAY = 3;   // espera depois de trocar pro isqueiro, antes de usar
-    private static final int CROSSBOW_DELAY = 1;  // espera depois de trocar pra crossbow, antes de atirar
+    // Atrasos em ticks (20 ticks = 1 segundo = 0,05 s por tick).
+    private static final int LIGHTER_DELAY = 3;          // espera depois de trocar pro isqueiro, antes de usar
+    private static final int CROSSBOW_SWAP_DELAY = 2;    // espera depois de usar o isqueiro, antes de trocar pra crossbow
+    private static final int CROSSBOW_DELAY = 1;         // espera depois de trocar pra crossbow, antes de atirar
 
     private enum Step {
         IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART,
@@ -118,7 +119,7 @@ public class RailMacroClient implements ClientModInitializer {
                     }
                     player.swingHand(Hand.MAIN_HAND);
                 }
-                delay = 1;
+                delay = CROSSBOW_SWAP_DELAY;
                 step = Step.SELECT_CROSSBOW;
             }
             case SELECT_CROSSBOW -> {
