@@ -2,7 +2,6 @@ package com.railmacro;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.block.AbstractRailBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
@@ -11,10 +10,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.item.MinecartItem;
 import net.minecraft.registry.tag.ItemTags;
-import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -49,14 +46,6 @@ public class RailMacroClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
-
-        // Enquanto a macro roda, o isqueiro nunca é usado em bloco (não deixa fogo no chão)
-        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
-            if (step != Step.IDLE && player.getStackInHand(hand).isOf(Items.FLINT_AND_STEEL)) {
-                return ActionResult.FAIL;
-            }
-            return ActionResult.PASS;
-        });
     }
 
     private void tick(MinecraftClient mc) {
@@ -106,20 +95,10 @@ public class RailMacroClient implements ClientModInitializer {
                 step = Step.IGNITE;
             }
             case IGNITE -> {
-                // Se você está mirando num carrinho, usa esse. Senão, usa o que a macro colocou.
-                AbstractMinecartEntity cart = null;
-                if (mc.crosshairTarget instanceof EntityHitResult ehr
-                        && ehr.getEntity() instanceof AbstractMinecartEntity aimed) {
-                    cart = aimed;
-                }
-                if (cart == null) cart = findCart(mc);
-
-                if (cart != null) {
-                    EntityHitResult hitResult = new EntityHitResult(cart, cart.getBoundingBox().getCenter());
-                    ActionResult r = mc.interactionManager.interactEntityAtLocation(player, cart, hitResult, Hand.MAIN_HAND);
-                    if (!r.isAccepted()) {
-                        mc.interactionManager.interactEntity(player, cart, Hand.MAIN_HAND);
-                    }
+                // Usa o isqueiro uma vez onde você está mirando (clique direito normal)
+                if (mc.crosshairTarget instanceof BlockHitResult aimed
+                        && aimed.getType() == HitResult.Type.BLOCK) {
+                    mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, aimed);
                     player.swingHand(Hand.MAIN_HAND);
                 }
                 waitTicks = 0;
