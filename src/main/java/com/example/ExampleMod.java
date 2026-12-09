@@ -1,30 +1,129 @@
-package com.example;
+package com.railmacro;
 
-import net.fabricmc.api.ModInitializer;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.block.AbstractRailBlock;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.entity.vehicle.AbstractMinecartEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.item.MinecartItem;
+import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import org.lwjgl.glfw.GLFW;
 
-import net.minecraft.resources.Identifier;
+import java.util.List;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+public class RailMacroClient implements ClientModInitializer {
 
-public class ExampleMod implements ModInitializer {
-	public static final String MOD_ID = "modid";
+    private enum Step { IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART, IGNITE, CROSSBOW }
 
-	// This logger is used to write text to the console and the log file.
-	// It is considered best practice to use your mod id as the logger's name.
-	// That way, it's clear which mod wrote info, warnings, and errors.
-	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    private Step step = Step.IDLE;
+    private boolean wasDown = false;
+    private int railSlot, cartSlot, lighterSlot, crossbowSlot;
+    private BlockPos railPos;
+    private BlockHitResult railHit;
+    private int waitTicks = 0;
 
-	@Override
-	public void onInitialize() {
-		// This code runs as soon as Minecraft is in a mod-load-ready state.
-		// However, some things (like resources) may still be uninitialized.
-		// Proceed with mild caution.
+    @Override
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+    }
 
-		LOGGER.info("Hello Fabric world!");
-	}
+    private void tick(MinecraftClient mc) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null) {
+            step = Step.IDLE;
+            return;
+        }
 
-	public static Identifier id(String path) {
-		return Identifier.fromNamespaceAndPath(MOD_ID, path);
-	}
+        boolean down = GLFW.glfwGetMouseButton(mc.getWindow().getHandle(), GLFW.GLFW_MOUSE_BUTTON_4) == GLFW.GLFW_PRESS;
+        boolean pressed = down && !wasDown;
+        wasDown = down;
+
+        if (step == Step.IDLE) {
+            if (pressed && mc.currentScreen == null) start(mc, player);
+            return;
+        }
+
+        switch (step) {
+            case PLACE_RAIL -> {
+                player.getInventory().setSelectedSlot(railSlot);
+                mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, railHit);
+                player.swingHand(Hand.MAIN_HAND);
+                step = Step.PLACE_CART;
+            }
+            case PLACE_CART -> {
+                player.getInventory().setSelectedSlot(cartSlot);
+                BlockHitResult onRail = new BlockHitResult(
+                        Vec3d.ofCenter(railPos), Direction.UP, railPos, false);
+                mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, onRail);
+                player.swingHand(Hand.MAIN_HAND);
+                waitTicks = 0;
+                step = Step.WAIT_CART;
+            }
+            case WAIT_CART -> {
+                if (findCart(mc) != null || ++waitTicks > 10) step = Step.IGNITE;
+            }
+            case IGNITE -> {
+                player.getInventory().setSelectedSlot(lighterSlot);
+                AbstractMinecartEntity cart = findCart(mc);
+                if (cart != null) {
+                    mc.interactionManager.interactEntity(player, cart, Hand.MAIN_HAND);
+                    player.swingHand(Hand.MAIN_HAND);
+                }
+                step = Step.CROSSBOW;
+            }
+            case CROSSBOW -> {
+                player.getInventory().setSelectedSlot(crossbowSlot);
+                step = Step.IDLE;
+            }
+            default -> step = Step.IDLE;
+        }
+    }
+
+    private void start(MinecraftClient mc, ClientPlayerEntity player) {
+        railSlot = findSlot(player, s -> s.isIn(ItemTags.RAILS));
+        cartSlot = findSlot(player, s -> s.isOf(Items.TNT_MINECART));
+        if (cartSlot == -1) cartSlot = findSlot(player, s -> s.getItem() instanceof MinecartItem);
+        lighterSlot = findSlot(player, s -> s.isOf(Items.FLINT_AND_STEEL));
+        crossbowSlot = findSlot(player, s -> s.isOf(Items.CROSSBOW));
+
+        if (railSlot == -1 || cartSlot == -1 || lighterSlot == -1 || crossbowSlot == -1) return;
+
+        if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+
+        BlockPos target = hit.getBlockPos();
+        if (mc.world.getBlockState(target).getBlock() instanceof AbstractRailBlock) {
+            railPos = target;
+            step = Step.PLACE_CART;
+        } else {
+            railPos = mc.world.getBlockState(target).isReplaceable()
+                    ? target
+                    : target.offset(hit.getSide());
+            railHit = hit;
+            step = Step.PLACE_RAIL;
+        }
+    }
+
+    private AbstractMinecartEntity findCart(MinecraftClient mc) {
+        List<AbstractMinecartEntity> list = mc.world.getEntitiesByClass(
+                AbstractMinecartEntity.class, new Box(railPos).expand(1.0), e -> true);
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    private int findSlot(ClientPlayerEntity player, java.util.function.Predicate<ItemStack> test) {
+        for (int i = 0; i < 9; i++) {
+            ItemStack s = player.getInventory().getStack(i);
+            if (!s.isEmpty() && test.test(s)) return i;
+        }
+        return -1;
+    }
 }
