@@ -24,12 +24,13 @@ import java.util.List;
 public class RailMacroClient implements ClientModInitializer {
 
     // Atrasos em ticks (20 ticks = 1 segundo = 0,05 s por tick).
+    private static final int RAIL_GAP = 2;               // espera entre colocar o trilho e colocar o carrinho
     private static final int LIGHTER_DELAY = 3;          // espera depois de trocar pro isqueiro, antes de usar
     private static final int CROSSBOW_SWAP_DELAY = 0;    // espera depois de usar o isqueiro, antes de trocar pra crossbow
     private static final int CROSSBOW_DELAY = 1;         // espera depois de trocar pra crossbow, antes de atirar
 
     private enum Step {
-        IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART,
+        IDLE, PLACE_CART, WAIT_CART,
         SELECT_LIGHTER, IGNITE, SELECT_CROSSBOW, SHOOT
     }
 
@@ -37,7 +38,6 @@ public class RailMacroClient implements ClientModInitializer {
     private boolean wasDown = false;
     private int railSlot, cartSlot, lighterSlot, crossbowSlot;
     private BlockPos railPos;
-    private BlockHitResult railHit;
     private int waitTicks = 0;
     private int delay = 0;
 
@@ -68,16 +68,17 @@ public class RailMacroClient implements ClientModInitializer {
         }
 
         switch (step) {
-            case PLACE_RAIL -> {
-                player.getInventory().setSelectedSlot(railSlot);
-                mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, railHit);
-                player.swingHand(Hand.MAIN_HAND);
-                step = Step.PLACE_CART;
-            }
             case PLACE_CART -> {
+                // Se o servidor recusou o trilho, para a macro aqui
+                if (!(mc.world.getBlockState(railPos).getBlock() instanceof AbstractRailBlock)) {
+                    step = Step.IDLE;
+                    return;
+                }
                 player.getInventory().setSelectedSlot(cartSlot);
-                BlockHitResult onRail = new BlockHitResult(
-                        Vec3d.ofCenter(railPos), Direction.UP, railPos, false);
+                // Clique no topo do trilho (ponto realista)
+                Vec3d topOfRail = new Vec3d(
+                        railPos.getX() + 0.5, railPos.getY() + 0.125, railPos.getZ() + 0.5);
+                BlockHitResult onRail = new BlockHitResult(topOfRail, Direction.UP, railPos, false);
                 mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, onRail);
                 player.swingHand(Hand.MAIN_HAND);
                 waitTicks = 0;
@@ -127,14 +128,19 @@ public class RailMacroClient implements ClientModInitializer {
 
         BlockPos target = hit.getBlockPos();
         if (mc.world.getBlockState(target).getBlock() instanceof AbstractRailBlock) {
+            // Já está mirando num trilho: só coloca o carrinho
             railPos = target;
             step = Step.PLACE_CART;
         } else {
             railPos = mc.world.getBlockState(target).isReplaceable()
                     ? target
                     : target.offset(hit.getSide());
-            railHit = hit;
-            step = Step.PLACE_RAIL;
+            // Coloca o trilho já, com a mira atual
+            player.getInventory().setSelectedSlot(railSlot);
+            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, hit);
+            player.swingHand(Hand.MAIN_HAND);
+            delay = RAIL_GAP;
+            step = Step.PLACE_CART;
         }
     }
 
