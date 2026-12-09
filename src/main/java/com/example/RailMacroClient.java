@@ -23,7 +23,14 @@ import java.util.List;
 
 public class RailMacroClient implements ClientModInitializer {
 
-    private enum Step { IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART, IGNITE, CROSSBOW }
+    // Atrasos em ticks (20 ticks = 1 segundo). Ajuste aqui se precisar.
+    private static final int LIGHTER_DELAY = 3;   // espera entre trocar pro isqueiro e usar
+    private static final int CROSSBOW_DELAY = 1;  // espera entre trocar pra crossbow e atirar (menor que o do isqueiro)
+
+    private enum Step {
+        IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART,
+        SELECT_LIGHTER, IGNITE, SELECT_CROSSBOW, SHOOT
+    }
 
     private Step step = Step.IDLE;
     private boolean wasDown = false;
@@ -31,6 +38,7 @@ public class RailMacroClient implements ClientModInitializer {
     private BlockPos railPos;
     private BlockHitResult railHit;
     private int waitTicks = 0;
+    private int delay = 0;
 
     @Override
     public void onInitializeClient() {
@@ -53,6 +61,11 @@ public class RailMacroClient implements ClientModInitializer {
             return;
         }
 
+        if (delay > 0) {
+            delay--;
+            return;
+        }
+
         switch (step) {
             case PLACE_RAIL -> {
                 player.getInventory().setSelectedSlot(railSlot);
@@ -70,19 +83,29 @@ public class RailMacroClient implements ClientModInitializer {
                 step = Step.WAIT_CART;
             }
             case WAIT_CART -> {
-                if (findCart(mc) != null || ++waitTicks > 10) step = Step.IGNITE;
+                if (findCart(mc) != null || ++waitTicks > 10) step = Step.SELECT_LIGHTER;
+            }
+            case SELECT_LIGHTER -> {
+                player.getInventory().setSelectedSlot(lighterSlot);
+                delay = LIGHTER_DELAY;
+                step = Step.IGNITE;
             }
             case IGNITE -> {
-                player.getInventory().setSelectedSlot(lighterSlot);
                 AbstractMinecartEntity cart = findCart(mc);
                 if (cart != null) {
                     mc.interactionManager.interactEntity(player, cart, Hand.MAIN_HAND);
                     player.swingHand(Hand.MAIN_HAND);
                 }
-                step = Step.CROSSBOW;
+                delay = 1;
+                step = Step.SELECT_CROSSBOW;
             }
-            case CROSSBOW -> {
+            case SELECT_CROSSBOW -> {
                 player.getInventory().setSelectedSlot(crossbowSlot);
+                delay = CROSSBOW_DELAY;
+                step = Step.SHOOT;
+            }
+            case SHOOT -> {
+                mc.interactionManager.interactItem(player, Hand.MAIN_HAND);
                 step = Step.IDLE;
             }
             default -> step = Step.IDLE;
