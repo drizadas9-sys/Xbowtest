@@ -28,12 +28,13 @@ public class RailMacroClient implements ClientModInitializer {
 
     // Atrasos em ticks (20 ticks = 1 segundo = 0,05 s por tick).
     private static final int LIGHTER_DELAY = 3;          // espera depois de trocar pro isqueiro, antes de usar
+    private static final int USE_TIMEOUT = 8;            // quanto espera a confirmação de que o isqueiro foi usado
     private static final int CROSSBOW_SWAP_DELAY = 2;    // espera depois de usar o isqueiro, antes de trocar pra crossbow
     private static final int CROSSBOW_DELAY = 1;         // espera depois de trocar pra crossbow, antes de atirar
 
     private enum Step {
         IDLE, PLACE_RAIL, PLACE_CART, WAIT_CART,
-        SELECT_LIGHTER, IGNITE, SELECT_CROSSBOW, SHOOT
+        SELECT_LIGHTER, IGNITE, WAIT_USE, SELECT_CROSSBOW, SHOOT
     }
 
     private Step step = Step.IDLE;
@@ -43,6 +44,7 @@ public class RailMacroClient implements ClientModInitializer {
     private BlockHitResult railHit;
     private int waitTicks = 0;
     private int delay = 0;
+    private int flintDamage = 0;
 
     @Override
     public void onInitializeClient() {
@@ -99,6 +101,7 @@ public class RailMacroClient implements ClientModInitializer {
             }
             case SELECT_LIGHTER -> {
                 player.getInventory().setSelectedSlot(lighterSlot);
+                flintDamage = player.getInventory().getStack(lighterSlot).getDamage();
                 delay = LIGHTER_DELAY;
                 step = Step.IGNITE;
             }
@@ -119,8 +122,17 @@ public class RailMacroClient implements ClientModInitializer {
                     }
                     player.swingHand(Hand.MAIN_HAND);
                 }
-                delay = CROSSBOW_SWAP_DELAY;
-                step = Step.SELECT_CROSSBOW;
+                waitTicks = 0;
+                step = Step.WAIT_USE;
+            }
+            case WAIT_USE -> {
+                // Só segue para a crossbow depois que o isqueiro gastou durabilidade (foi usado)
+                ItemStack flint = player.getInventory().getStack(lighterSlot);
+                boolean used = flint.isEmpty() || flint.getDamage() > flintDamage;
+                if (used || ++waitTicks > USE_TIMEOUT) {
+                    delay = CROSSBOW_SWAP_DELAY;
+                    step = Step.SELECT_CROSSBOW;
+                }
             }
             case SELECT_CROSSBOW -> {
                 player.getInventory().setSelectedSlot(crossbowSlot);
