@@ -148,5 +148,5 @@ public class RailMacroClient implements ClientModInitializer {
             if (!s.isEmpty() && test.test(s)) return i;
         }
         return -1;
-    }aaaaaaaaaa
+    }
 }
