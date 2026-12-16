@@ -22,8 +22,8 @@ public class RailMacroClient implements ClientModInitializer {
 
     // Ticks extras de espera (20 ticks = 1 segundo). Aumente para ficar mais lento.
     private static final int RAIL_GAP = 1;               // entre o trilho e o carrinho
-    private static final int LIGHTER_DELAY = 2;          // entre o carrinho e puxar o isqueiro
-    private static final int AIM_DELAY = 6;              // tempo para mirar antes de o isqueiro ser usado
+    private static final int LIGHTER_DELAY = 1;          // entre o carrinho e puxar o isqueiro
+    private static final int AIM_DELAY = 2;              // tempo para mirar antes de o isqueiro ser usado
     private static final int CROSSBOW_SWAP_DELAY = 2;    // entre o fogo confirmado e puxar a crossbow
     private static final int CROSSBOW_DELAY = 2;         // entre puxar a crossbow e atirar
     private static final int FIRE_VERIFY_DELAY = 2;      // entre usar o isqueiro e conferir o fogo
