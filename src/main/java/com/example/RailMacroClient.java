@@ -33,7 +33,7 @@ public class RailMacroClient implements ClientModInitializer {
     // Correção de ghost block: confere se o fogo ficou e clica de novo se sumiu.
     private static final boolean FIRE_VERIFY = true;
     private static final int FIRE_VERIFY_DELAY = 1;      // ticks de espera antes de conferir o fogo
-    private static final int MAX_FIRE_TRIES = 1;         // total de cliques do isqueiro
+    private static final int MAX_FIRE_TRIES = 2;         // total de cliques do isqueiro
 
     private enum Step {
         IDLE, PLACE_CART, WAIT_CART,
@@ -73,7 +73,7 @@ public class RailMacroClient implements ClientModInitializer {
         }
 
         // Abriu uma tela ou um item saiu do slot: cancela
-        if (mc.currentScreen != null || !hasAllItems(player)) {
+        if (mc.currentScreen != null || !hasPendingItems(player)) {
             step = Step.IDLE;
             return;
         }
@@ -155,6 +155,7 @@ public class RailMacroClient implements ClientModInitializer {
     }
 
     private void start(MinecraftClient mc, ClientPlayerEntity player) {
+        fireTries = 0;
         railSlot = findSlot(player, s -> s.isIn(ItemTags.RAILS));
         cartSlot = findSlot(player, s -> s.isOf(Items.TNT_MINECART));
         lighterSlot = findSlot(player, s -> s.isOf(Items.FLINT_AND_STEEL));
@@ -184,11 +185,15 @@ public class RailMacroClient implements ClientModInitializer {
         }
     }
 
-    private boolean hasAllItems(ClientPlayerEntity player) {
+    // Só exige o que ainda vai ser usado: no sobrevivência o trilho e o carrinho
+    // saem do slot ao serem colocados, e o isqueiro pode quebrar no último uso.
+    private boolean hasPendingItems(ClientPlayerEntity player) {
         var inv = player.getInventory();
-        return inv.getStack(railSlot).isIn(ItemTags.RAILS)
-                && inv.getStack(cartSlot).isOf(Items.TNT_MINECART)
-                && inv.getStack(lighterSlot).isOf(Items.FLINT_AND_STEEL)
+        boolean needsCart = step == Step.PLACE_CART;
+        boolean needsLighter = step == Step.PLACE_CART || step == Step.WAIT_CART
+                || step == Step.SELECT_LIGHTER || (step == Step.IGNITE && fireTries == 0);
+        return (!needsCart || inv.getStack(cartSlot).isOf(Items.TNT_MINECART))
+                && (!needsLighter || inv.getStack(lighterSlot).isOf(Items.FLINT_AND_STEEL))
                 && inv.getStack(crossbowSlot).isOf(Items.CROSSBOW);
     }
 
