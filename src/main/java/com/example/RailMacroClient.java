@@ -25,15 +25,15 @@ import java.util.List;
 public class RailMacroClient implements ClientModInitializer {
 
     // Atrasos em ticks (20 ticks = 1 segundo = 0,05 s por tick).
-    private static final int RAIL_GAP = 2;               // espera entre colocar o trilho e colocar o carrinho
-    private static final int LIGHTER_DELAY = 4;          // espera depois de trocar pro isqueiro, antes de usar
+    private static final int RAIL_GAP = 1;               // espera entre colocar o trilho e colocar o carrinho
+    private static final int LIGHTER_DELAY = 2;          // espera depois de trocar pro isqueiro, antes de usar
     private static final int CROSSBOW_SWAP_DELAY = 0;    // espera depois do isqueiro, antes de trocar pra crossbow
-    private static final int CROSSBOW_DELAY = 1;         // espera depois de trocar pra crossbow, antes de atirar
+    private static final int CROSSBOW_DELAY = 0;         // espera depois de trocar pra crossbow, antes de atirar
 
     // Correção de ghost block: confere se o fogo ficou e clica de novo se sumiu.
     private static final boolean FIRE_VERIFY = true;
-    private static final int FIRE_VERIFY_DELAY = 2;      // ticks de espera antes de conferir o fogo
-    private static final int MAX_FIRE_TRIES = 2;         // total de cliques do isqueiro
+    private static final int FIRE_VERIFY_DELAY = 1;      // ticks de espera antes de conferir o fogo
+    private static final int MAX_FIRE_TRIES = 1;         // total de cliques do isqueiro
 
     private enum Step {
         IDLE, PLACE_CART, WAIT_CART,
