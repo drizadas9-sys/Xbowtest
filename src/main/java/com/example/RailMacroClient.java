@@ -2,7 +2,6 @@ package com.railmacro;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.block.AbstractFireBlock;
 import net.minecraft.block.AbstractRailBlock;
 import net.minecraft.client.MinecraftClient;
@@ -11,7 +10,6 @@ import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.registry.tag.ItemTags;
-import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -25,12 +23,13 @@ public class RailMacroClient implements ClientModInitializer {
     // Ticks extras de espera (20 ticks = 1 segundo). Aumente para ficar mais lento.
     private static final int RAIL_GAP = 1;               // entre o trilho e o carrinho
     private static final int LIGHTER_DELAY = 2;          // entre o carrinho e puxar o isqueiro
+    private static final int AIM_DELAY = 6;              // tempo para mirar antes de o isqueiro ser usado
     private static final int CROSSBOW_SWAP_DELAY = 2;    // entre o fogo confirmado e puxar a crossbow
     private static final int CROSSBOW_DELAY = 2;         // entre puxar a crossbow e atirar
-    private static final int FIRE_VERIFY_DELAY = 2;      // entre o seu clique e conferir o fogo
-    private static final int FIRE_TIMEOUT = 100;         // tempo para você acender antes de cancelar
+    private static final int FIRE_VERIFY_DELAY = 2;      // entre usar o isqueiro e conferir o fogo
+    private static final int FIRE_TIMEOUT = 100;         // tempo para mirar num lugar válido antes de cancelar
 
-    private enum Step { IDLE, PLACE_CART, SELECT_LIGHTER, WAIT_FIRE, VERIFY_FIRE, SELECT_CROSSBOW, SHOOT }
+    private enum Step { IDLE, PLACE_CART, SELECT_LIGHTER, AIM_FIRE, VERIFY_FIRE, SELECT_CROSSBOW, SHOOT }
 
     private Step step = Step.IDLE;
     private boolean wasDown = false;
@@ -43,16 +42,6 @@ public class RailMacroClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
-        // Registra onde você clicou com o isqueiro; o clique em si segue normal.
-        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            if (step == Step.WAIT_FIRE && player == MinecraftClient.getInstance().player
-                    && player.getStackInHand(hand).isOf(Items.FLINT_AND_STEEL)) {
-                firePos = hit.getBlockPos().offset(hit.getSide());
-                delay = FIRE_VERIFY_DELAY;
-                step = Step.VERIFY_FIRE;
-            }
-            return ActionResult.PASS;
-        });
     }
 
     private void tick(MinecraftClient mc) {
@@ -93,18 +82,31 @@ public class RailMacroClient implements ClientModInitializer {
             case SELECT_LIGHTER -> {
                 player.getInventory().setSelectedSlot(lighterSlot);
                 waitTicks = 0;
-                step = Step.WAIT_FIRE;
+                delay = AIM_DELAY;
+                step = Step.AIM_FIRE;
             }
-            case WAIT_FIRE -> {
-                // Quem acende é você; o UseBlockCallback avança o passo
-                if (++waitTicks > FIRE_TIMEOUT) step = Step.IDLE;
+            case AIM_FIRE -> {
+                if (++waitTicks > FIRE_TIMEOUT) {
+                    step = Step.IDLE;
+                    return;
+                }
+                // Só acende quando a mira está num lugar que aceita fogo, fora do trilho
+                if (!(mc.crosshairTarget instanceof BlockHitResult aimed)
+                        || aimed.getType() != HitResult.Type.BLOCK
+                        || aimed.getBlockPos().equals(railPos)) return;
+                BlockPos pos = aimed.getBlockPos().offset(aimed.getSide());
+                if (pos.equals(railPos) || !mc.world.getBlockState(pos).isReplaceable()) return;
+                firePos = pos;
+                useOnBlock(mc, player, lighterSlot, aimed);
+                delay = FIRE_VERIFY_DELAY;
+                step = Step.VERIFY_FIRE;
             }
             case VERIFY_FIRE -> {
                 if (mc.world.getBlockState(firePos).getBlock() instanceof AbstractFireBlock) {
                     delay = CROSSBOW_SWAP_DELAY;
                     step = Step.SELECT_CROSSBOW;
                 } else {
-                    step = Step.WAIT_FIRE;   // o fogo não pegou: clique de novo
+                    step = Step.AIM_FIRE;    // o fogo não pegou: tenta de novo na mira
                 }
             }
             case SELECT_CROSSBOW -> {
@@ -178,7 +180,7 @@ public class RailMacroClient implements ClientModInitializer {
     private boolean hasPendingItems(ClientPlayerEntity player) {
         var inv = player.getInventory();
         boolean needsCart = step == Step.PLACE_CART;
-        boolean needsLighter = step == Step.PLACE_CART || step == Step.SELECT_LIGHTER;
+        boolean needsLighter = step == Step.PLACE_CART || step == Step.SELECT_LIGHTER || step == Step.AIM_FIRE;
         return (!needsCart || inv.getStack(cartSlot).isOf(Items.TNT_MINECART))
                 && (!needsLighter || inv.getStack(lighterSlot).isOf(Items.FLINT_AND_STEEL))
                 && inv.getStack(crossbowSlot).isOf(Items.CROSSBOW);
