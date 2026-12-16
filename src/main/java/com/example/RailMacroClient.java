@@ -10,7 +10,6 @@ import net.minecraft.entity.vehicle.AbstractMinecartEntity;
 import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.item.MinecartItem;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -27,10 +26,9 @@ public class RailMacroClient implements ClientModInitializer {
 
     // Atrasos em ticks (20 ticks = 1 segundo = 0,05 s por tick).
     private static final int RAIL_GAP = 2;               // espera entre colocar o trilho e colocar o carrinho
-    private static final int LIGHTER_DELAY = 3;          // espera depois de trocar pro isqueiro, antes de usar
+    private static final int LIGHTER_DELAY = 4;          // espera depois de trocar pro isqueiro, antes de usar
     private static final int CROSSBOW_SWAP_DELAY = 0;    // espera depois do isqueiro, antes de trocar pra crossbow
     private static final int CROSSBOW_DELAY = 1;         // espera depois de trocar pra crossbow, antes de atirar
-    private static final int DOUBLE_DELAY = 1;           // espera entre o 1o tiro e a troca pra 2a crossbow
 
     // Correção de ghost block: confere se o fogo ficou e clica de novo se sumiu.
     private static final boolean FIRE_VERIFY = true;
@@ -40,12 +38,12 @@ public class RailMacroClient implements ClientModInitializer {
     private enum Step {
         IDLE, PLACE_CART, WAIT_CART,
         SELECT_LIGHTER, IGNITE, VERIFY_FIRE,
-        SELECT_CROSSBOW, SHOOT, SELECT_CROSSBOW2, SHOOT2
+        SELECT_CROSSBOW, SHOOT
     }
 
     private Step step = Step.IDLE;
     private boolean wasDown = false;
-    private int railSlot, cartSlot, lighterSlot, crossbowSlot, crossbowSlot2;
+    private int railSlot, cartSlot, lighterSlot, crossbowSlot;
     private BlockPos railPos;
     private BlockHitResult fireHit;
     private BlockPos firePos;
@@ -74,6 +72,12 @@ public class RailMacroClient implements ClientModInitializer {
             return;
         }
 
+        // Abriu uma tela ou um item saiu do slot: cancela
+        if (mc.currentScreen != null || !hasAllItems(player)) {
+            step = Step.IDLE;
+            return;
+        }
+
         if (delay > 0) {
             delay--;
             return;
@@ -96,7 +100,8 @@ public class RailMacroClient implements ClientModInitializer {
                 step = Step.WAIT_CART;
             }
             case WAIT_CART -> {
-                if (findCart(mc) != null || ++waitTicks > 10) step = Step.SELECT_LIGHTER;
+                if (findCart(mc) != null) step = Step.SELECT_LIGHTER;
+                else if (++waitTicks > 10) step = Step.IDLE;   // carrinho não apareceu
             }
             case SELECT_LIGHTER -> {
                 player.getInventory().setSelectedSlot(lighterSlot);
@@ -107,18 +112,17 @@ public class RailMacroClient implements ClientModInitializer {
                 step = Step.IGNITE;
             }
             case IGNITE -> {
-                // Na primeira vez, guarda onde você está mirando. Nas repetições, usa o mesmo ponto.
-                if (fireHit == null && mc.crosshairTarget instanceof BlockHitResult aimed
-                        && aimed.getType() == HitResult.Type.BLOCK) {
-                    fireHit = aimed;
-                    firePos = aimed.getBlockPos().offset(aimed.getSide());
+                // Escolhe o ponto do fogo uma vez; a repetição usa o mesmo ponto.
+                if (fireHit == null) fireHit = chooseFireHit(mc, player);
+                if (fireHit == null) {
+                    step = Step.IDLE;   // não há onde acender: não atira
+                    return;
                 }
-                if (fireHit != null) {
-                    mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, fireHit);
-                    player.swingHand(Hand.MAIN_HAND);
-                    fireTries++;
-                }
-                if (FIRE_VERIFY && fireHit != null) {
+                firePos = fireHit.getBlockPos().offset(fireHit.getSide());
+                mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, fireHit);
+                player.swingHand(Hand.MAIN_HAND);
+                fireTries++;
+                if (FIRE_VERIFY) {
                     delay = FIRE_VERIFY_DELAY;
                     step = Step.VERIFY_FIRE;
                 } else {
@@ -130,9 +134,11 @@ public class RailMacroClient implements ClientModInitializer {
                 boolean fireThere = mc.world.getBlockState(firePos).getBlock() instanceof AbstractFireBlock;
                 if (!fireThere && fireTries < MAX_FIRE_TRIES) {
                     step = Step.IGNITE;   // o fogo sumiu: clica de novo
-                } else {
+                } else if (fireThere) {
                     delay = CROSSBOW_SWAP_DELAY;
                     step = Step.SELECT_CROSSBOW;
+                } else {
+                    step = Step.IDLE;     // fogo não pegou: não atira
                 }
             }
             case SELECT_CROSSBOW -> {
@@ -141,20 +147,6 @@ public class RailMacroClient implements ClientModInitializer {
                 step = Step.SHOOT;
             }
             case SHOOT -> {
-                mc.interactionManager.interactItem(player, Hand.MAIN_HAND);
-                if (crossbowSlot2 != -1) {
-                    delay = DOUBLE_DELAY;
-                    step = Step.SELECT_CROSSBOW2;
-                } else {
-                    step = Step.IDLE;
-                }
-            }
-            case SELECT_CROSSBOW2 -> {
-                player.getInventory().setSelectedSlot(crossbowSlot2);
-                delay = CROSSBOW_DELAY;
-                step = Step.SHOOT2;
-            }
-            case SHOOT2 -> {
                 mc.interactionManager.interactItem(player, Hand.MAIN_HAND);
                 step = Step.IDLE;
             }
@@ -165,23 +157,10 @@ public class RailMacroClient implements ClientModInitializer {
     private void start(MinecraftClient mc, ClientPlayerEntity player) {
         railSlot = findSlot(player, s -> s.isIn(ItemTags.RAILS));
         cartSlot = findSlot(player, s -> s.isOf(Items.TNT_MINECART));
-        if (cartSlot == -1) cartSlot = findSlot(player, s -> s.getItem() instanceof MinecartItem);
         lighterSlot = findSlot(player, s -> s.isOf(Items.FLINT_AND_STEEL));
 
-        // Crossbows: as carregadas têm prioridade (double xbow se houver duas carregadas)
-        int firstLoaded = -1, secondLoaded = -1, anyUnloaded = -1;
-        for (int i = 0; i < 9; i++) {
-            ItemStack s = player.getInventory().getStack(i);
-            if (!s.isOf(Items.CROSSBOW)) continue;
-            if (CrossbowItem.isCharged(s)) {
-                if (firstLoaded == -1) firstLoaded = i;
-                else if (secondLoaded == -1) secondLoaded = i;
-            } else if (anyUnloaded == -1) {
-                anyUnloaded = i;
-            }
-        }
-        crossbowSlot = firstLoaded != -1 ? firstLoaded : anyUnloaded;
-        crossbowSlot2 = secondLoaded;
+        // Com mais de uma crossbow, usa a que está carregada
+        crossbowSlot = findSlot(player, s -> s.isOf(Items.CROSSBOW) && CrossbowItem.isCharged(s));
 
         if (railSlot == -1 || cartSlot == -1 || lighterSlot == -1 || crossbowSlot == -1) return;
 
@@ -203,6 +182,34 @@ public class RailMacroClient implements ClientModInitializer {
             delay = RAIL_GAP;
             step = Step.PLACE_CART;
         }
+    }
+
+    private boolean hasAllItems(ClientPlayerEntity player) {
+        var inv = player.getInventory();
+        return inv.getStack(railSlot).isIn(ItemTags.RAILS)
+                && inv.getStack(cartSlot).isOf(Items.TNT_MINECART)
+                && inv.getStack(lighterSlot).isOf(Items.FLINT_AND_STEEL)
+                && inv.getStack(crossbowSlot).isOf(Items.CROSSBOW);
+    }
+
+    // Usa o bloco que você está mirando; se a mira estiver no carrinho ou no trilho,
+    // acende no chão do bloco logo antes do trilho.
+    private BlockHitResult chooseFireHit(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc.crosshairTarget instanceof BlockHitResult aimed
+                && aimed.getType() == HitResult.Type.BLOCK
+                && !aimed.getBlockPos().equals(railPos)) {
+            BlockPos pos = aimed.getBlockPos().offset(aimed.getSide());
+            if (!pos.equals(railPos) && mc.world.getBlockState(pos).isReplaceable()) return aimed;
+        }
+
+        BlockPos front = railPos.offset(player.getHorizontalFacing().getOpposite());
+        BlockPos floor = front.down();
+        if (!mc.world.getBlockState(front).isReplaceable()
+                || !mc.world.getBlockState(floor).isSideSolidFullSquare(mc.world, floor, Direction.UP)) {
+            return null;
+        }
+        Vec3d top = new Vec3d(floor.getX() + 0.5, floor.getY() + 1.0, floor.getZ() + 0.5);
+        return new BlockHitResult(top, Direction.UP, floor, false);
     }
 
     private AbstractMinecartEntity findCart(MinecraftClient mc) {
